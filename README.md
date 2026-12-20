@@ -16,9 +16,8 @@
 - List active jails and inspect a jail.
 - List banned IPs for a jail.
 - Unban an IP from a selected jail.
-- Add an IP or CIDR to a managed allowlist file.
-- Install Fail2Ban and deploy a conservative SSH jail configuration.
-- Back up an existing managed configuration before changing it.
+- Add an IP or CIDR to a managed allowlist file, validating the configuration before reload and rolling back on failure.
+- Install Fail2Ban without automatically enabling or rewriting an SSH jail.
 
 ## Quick start
 
@@ -45,13 +44,13 @@ sudo python3 src/f2b_manager.py status
 
 ## SSH safety notes
 
+The installer intentionally does not enable or modify the SSH jail. SSH ports, log backends, administrator IPs, and existing jail configuration vary between servers. Review these settings before enabling or changing SSH protection.
+
 1. Keep an existing SSH session open while changing SSH protection.
-2. Review your actual SSH port and logging backend before enabling protection.
+2. Confirm your actual SSH port and logging backend.
 3. Add trusted administrator IPs to the allowlist before enabling a jail, when appropriate.
 4. Avoid broad allowlisted networks unless you explicitly trust them.
 5. Test access from a second session before closing the original session.
-
-The initial installer enables an SSH jail with a conservative retry policy. It uses the systemd backend and must be checked against the server's SSH logging configuration before production rollout.
 
 ## Commands
 
@@ -67,12 +66,11 @@ f2b-manager allowlist list
 
 ## Configuration
 
-Managed files:
+The tool manages:
 
-- `/etc/fail2ban/jail.d/50-f2b-manager.local`
 - `/etc/fail2ban/jail.d/99-local-allowlist.local`
 
-The installer does not overwrite `/etc/fail2ban/jail.local`. It backs up an existing managed configuration before replacing it.
+The installer does not overwrite existing Fail2Ban jail configuration. Allowlist changes are written atomically, the configuration is tested with `fail2ban-client -t`, and a failed validation or reload triggers a rollback attempt.
 
 ## Development
 
