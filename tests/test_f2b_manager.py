@@ -24,7 +24,7 @@ class AllowlistTests(unittest.TestCase):
     def test_reads_only_ignoreip_entries(self):
         self.assertEqual(
             manager.read_allowlist(),
-            ["192.0.2.10/32", "198.51.100.0/24", "127.0.0.0/8", "::1/128"],
+            ["127.0.0.0/8", "192.0.2.10/32", "198.51.100.0/24", "::1/128"],
         )
 
     def test_allowlist_content_has_valid_default_section(self):
