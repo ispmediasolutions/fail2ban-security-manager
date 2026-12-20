@@ -6,12 +6,17 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
 ALLOWLIST = Path("/etc/fail2ban/jail.d/99-local-allowlist.local")
+JAIL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 class ManagerError(RuntimeError):
@@ -37,6 +42,12 @@ def require_root() -> None:
         raise ManagerError("Run this operation with sudo/root privileges.")
 
 
+def validate_jail_name(name: str) -> str:
+    if not JAIL_NAME.fullmatch(name):
+        raise ManagerError("Invalid jail name. Use 1-64 letters, digits, '.', '_' or '-'.")
+    return name
+
+
 def client(*args: str) -> str:
     return run(["fail2ban-client", *args]).stdout.strip()
 
@@ -52,44 +63,100 @@ def jails() -> None:
 
 
 def jail(name: str) -> None:
-    print(client("status", name))
+    print(client("status", validate_jail_name(name)))
 
 
 def list_bans(name: str) -> None:
-    output = client("get", name, "banip")
-    print(output or "No banned IPs reported for this jail.")
+    print(client("get", validate_jail_name(name), "banip") or
+          "No banned IPs reported for this jail.")
 
 
 def unban(address: str, name: str) -> None:
     try:
-        ipaddress.ip_address(address)
+        parsed = ipaddress.ip_address(address)
     except ValueError as exc:
         raise ManagerError(f"Invalid IP address: {address}") from exc
     require_root()
-    print(client("set", name, "unbanip", address))
+    print(client("set", validate_jail_name(name), "unbanip", str(parsed)))
 
 
 def read_allowlist() -> list[str]:
+    """Read only the ignoreip value from this tool's managed config."""
     if not ALLOWLIST.exists():
         return []
+    in_default = False
     values: list[str] = []
-    for line in ALLOWLIST.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            values.extend(x.strip() for x in line.split(",") if x.strip())
-    return values
+    for raw_line in ALLOWLIST.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_default = line[1:-1].strip().lower() == "default"
+            continue
+        if in_default and "=" in line:
+            key, value = line.split("=", 1)
+            if key.strip().lower() == "ignoreip":
+                for item in value.split():
+                    try:
+                        values.append(str(ipaddress.ip_network(item, strict=False)))
+                    except ValueError:
+                        raise ManagerError(
+                            f"Invalid entry in managed allowlist: {item}"
+                        )
+    return sorted(set(values))
+
+
+def _allowlist_content(values: list[str]) -> str:
+    entries = sorted(set(values))
+    suffix = (" " + " ".join(entries)) if entries else ""
+    return (
+        "# Managed by Fail2Ban Security Manager.\n"
+        "[DEFAULT]\n"
+        "ignoreip = 127.0.0.1/8 ::1" + suffix + "\n"
+    )
+
+
+def _atomic_write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    temp_path = Path(temp_name)
+    try:
+        os.fchmod(fd, 0o640)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, path)
+    except Exception:
+        try:
+            temp_path.unlink(missing_ok=True)
+        finally:
+            raise
 
 
 def write_allowlist(values: list[str]) -> None:
     require_root()
-    ALLOWLIST.parent.mkdir(parents=True, exist_ok=True)
-    content = (
-        "# Managed by Fail2Ban Security Manager\n"
-        "[DEFAULT]\n"
-        "ignoreip = 127.0.0.1/8 ::1 " + " ".join(sorted(set(values))) + "\n"
-    )
-    ALLOWLIST.write_text(content, encoding="utf-8")
-    run(["fail2ban-client", "reload"], check=False)
+    original_exists = ALLOWLIST.exists()
+    backup: Path | None = None
+    if original_exists:
+        stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+        backup = ALLOWLIST.with_name(f"{ALLOWLIST.name}.bak.{stamp}")
+        shutil.copy2(ALLOWLIST, backup)
+
+    _atomic_write(ALLOWLIST, _allowlist_content(values))
+    try:
+        run(["fail2ban-client", "-t"])
+        run(["fail2ban-client", "reload"])
+    except ManagerError as exc:
+        if backup is not None:
+            shutil.copy2(backup, ALLOWLIST)
+        else:
+            ALLOWLIST.unlink(missing_ok=True)
+        # Best-effort reload of the restored configuration.
+        run(["fail2ban-client", "reload"], check=False)
+        raise ManagerError(
+            f"Allowlist update was rolled back because Fail2Ban rejected it: {exc}"
+        ) from exc
 
 
 def allowlist_add(value: str) -> None:
@@ -97,6 +164,7 @@ def allowlist_add(value: str) -> None:
         normalized = str(ipaddress.ip_network(value, strict=False))
     except ValueError as exc:
         raise ManagerError(f"Invalid IP address or CIDR: {value}") from exc
+    require_root()
     current = read_allowlist()
     if normalized in current:
         print(f"Already allowlisted: {normalized}")
