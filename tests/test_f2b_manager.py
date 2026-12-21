@@ -51,5 +51,32 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
 
 
+
+class SecurityParsingTests(unittest.TestCase):
+    def test_parse_jail_names(self):
+        self.assertEqual(
+            manager.parse_jail_names("Status\\n|- Jail list: sshd, recidive\\n"),
+            ["sshd", "recidive"],
+        )
+
+    def test_parse_empty_jail_names(self):
+        self.assertEqual(manager.parse_jail_names("Jail list: "), [])
+
+    def test_parse_ban_counts(self):
+        output = "Currently banned: 2\\nTotal banned: 7\\n"
+        self.assertEqual(manager.parse_ban_counts(output), (2, 7))
+
+    def test_nftables_table_is_lazy_when_no_bans(self):
+        self.assertEqual(
+            manager.nftables_state(False, 0), "ON-DEMAND (no active bans)"
+        )
+
+    def test_missing_nftables_table_with_active_bans_is_warning(self):
+        self.assertIn("WARNING", manager.nftables_state(False, 1))
+
+    def test_existing_nftables_table_is_ready(self):
+        self.assertEqual(manager.nftables_state(True, 0), "READY")
+
+
 if __name__ == "__main__":
     unittest.main()
