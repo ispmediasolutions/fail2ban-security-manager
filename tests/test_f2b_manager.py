@@ -55,7 +55,7 @@ class AllowlistTests(unittest.TestCase):
 class SecurityParsingTests(unittest.TestCase):
     def test_parse_jail_names(self):
         self.assertEqual(
-            manager.parse_jail_names("Status\\n|- Jail list: sshd, recidive\\n"),
+            manager.parse_jail_names("Status\n|- Jail list: sshd, recidive\n"),
             ["sshd", "recidive"],
         )
 
@@ -63,7 +63,7 @@ class SecurityParsingTests(unittest.TestCase):
         self.assertEqual(manager.parse_jail_names("Jail list: "), [])
 
     def test_parse_ban_counts(self):
-        output = "Currently banned: 2\\nTotal banned: 7\\n"
+        output = "Currently banned: 2\nTotal banned: 7\n"
         self.assertEqual(manager.parse_ban_counts(output), (2, 7))
 
     def test_nftables_table_is_lazy_when_no_bans(self):
