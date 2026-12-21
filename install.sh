@@ -17,11 +17,11 @@ fi
 # shellcheck disable=SC1091
 . /etc/os-release
 if [[ "${ID:-}" != "ubuntu" ]]; then
-  echo "This initial installer supports Ubuntu only (22.04/24.04)." >&2
+  echo "This installer supports Ubuntu only (22.04, 24.04, and 26.04 LTS)." >&2
   exit 1
 fi
-if [[ "${VERSION_ID:-}" != "22.04" && "${VERSION_ID:-}" != "24.04" ]]; then
-  echo "Supported Ubuntu versions: 22.04 and 24.04." >&2
+if [[ "${VERSION_ID:-}" != "22.04" && "${VERSION_ID:-}" != "24.04" && "${VERSION_ID:-}" != "26.04" ]]; then
+  echo "Supported Ubuntu versions: 22.04, 24.04, and 26.04 LTS." >&2
   exit 1
 fi
 
