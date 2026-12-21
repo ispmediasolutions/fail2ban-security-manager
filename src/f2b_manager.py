@@ -207,7 +207,26 @@ def nftables_state(table_exists: bool, active_bans: int) -> str:
     return "ON-DEMAND (no active bans)"
 
 
-def security() -> None:
+def jail_setting(name: str, setting: str) -> str:
+    """Read one effective jail setting through fail2ban-client."""
+    result = run(["fail2ban-client", "get", validate_jail_name(name), setting], check=False)
+    if result.returncode != 0:
+        return "not available"
+    value = " ".join(result.stdout.split())
+    marker = " is "
+    if value.lower().startswith("the jail ") and marker in value.lower():
+        value = value.split(marker, 1)[1]
+    return value or "not available"
+
+
+def backend_from_journalmatch(journalmatch: str) -> str:
+    """Infer systemd backend only when an effective journal match is present."""
+    if journalmatch and journalmatch.lower() != "not available":
+        return "systemd (journal match configured)"
+    return "not exposed by Fail2Ban client"
+
+
+def security(detail: bool = False) -> None:
     """Display a read-only overview of Fail2Ban and its nftables integration."""
     require_root()
     service = run(["systemctl", "is-active", "fail2ban"], check=False)
@@ -271,6 +290,51 @@ def security() -> None:
     )
     print(f"\nSECURITY STATUS     : {'NEEDS ATTENTION' if warning else 'OPERATIONAL'}")
 
+    if detail:
+        print("\nDETAILED SSH CONFIGURATION")
+        print("--------------------------------")
+        if "sshd" not in jail_names:
+            print("SSH jail             : NOT ACTIVE")
+        else:
+            port = jail_setting("sshd", "port")
+            maxretry = jail_setting("sshd", "maxretry")
+            findtime = jail_setting("sshd", "findtime")
+            bantime = jail_setting("sshd", "bantime")
+            journalmatch = jail_setting("sshd", "journalmatch")
+            print(f"SSH port(s)          : {port}")
+            print(f"Backend              : {backend_from_journalmatch(journalmatch)}")
+            print(f"Max retry            : {maxretry}")
+            print(f"Find time            : {findtime}")
+            print(f"Ban time             : {bantime}")
+            print(f"Journal match        : {journalmatch}")
+
+        print("\nMANAGED ALLOWLIST")
+        print("--------------------------------")
+        entries = read_allowlist()
+        if entries:
+            for entry in entries:
+                print(entry)
+        else:
+            print("No custom entries in manager-managed allowlist.")
+
+        print("\nNFTABLES RULE INSPECTION")
+        print("--------------------------------")
+        if nft.returncode == 0:
+            lines = [line.rstrip() for line in nft.stdout.splitlines() if line.strip()]
+            chains = [line.strip() for line in lines if line.strip().startswith("chain ")]
+            rules = [line.strip() for line in lines if "@" in line or " drop" in line or " reject" in line]
+            print("Table               : inet f2b-table")
+            print(f"Chains              : {len(chains)}")
+            print(f"Rules detected      : {len(rules)}")
+            for line in chains:
+                print(f"  {line}")
+            for line in rules:
+                print(f"  {line}")
+        else:
+            print("Table               : not present (may be initialized on first ban)")
+            if active_bans:
+                print("WARNING             : active bans exist but the expected table is absent")
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -279,7 +343,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Show service and Fail2Ban health")
-    sub.add_parser("security", help="Read-only security overview")
+    p_security = sub.add_parser("security", help="Read-only security overview")
+    p_security.add_argument(
+        "--detail", action="store_true",
+        help="Show effective SSH settings, managed allowlist and nftables rules"
+    )
     sub.add_parser("jails", help="List active jails")
 
     p_jail = sub.add_parser("jail", help="Show details for one jail")
@@ -308,7 +376,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "status":
             status()
         elif args.command == "security":
-            security()
+            security(detail=args.detail)
         elif args.command == "jails":
             jails()
         elif args.command == "jail":
