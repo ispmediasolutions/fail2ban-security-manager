@@ -77,6 +77,18 @@ class SecurityParsingTests(unittest.TestCase):
     def test_existing_nftables_table_is_ready(self):
         self.assertEqual(manager.nftables_state(True, 0), "READY")
 
+    def test_journalmatch_indicates_systemd_backend(self):
+        self.assertEqual(
+            manager.backend_from_journalmatch("_SYSTEMD_UNIT=ssh.service"),
+            "systemd (journal match configured)",
+        )
+
+    def test_missing_journalmatch_does_not_guess_backend(self):
+        self.assertEqual(
+            manager.backend_from_journalmatch("not available"),
+            "not exposed by Fail2Ban client",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
