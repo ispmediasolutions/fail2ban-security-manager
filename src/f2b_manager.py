@@ -184,7 +184,7 @@ def allowlist_list() -> None:
 
 def parse_jail_names(output: str) -> list[str]:
     """Extract jail names from fail2ban-client status output."""
-    match = re.search(r"Jail list:\\s*(.*)", output, re.IGNORECASE)
+    match = re.search(r"Jail list:\s*(.*)", output, re.IGNORECASE)
     if not match:
         return []
     return [name.strip() for name in match.group(1).split(",") if name.strip()]
@@ -192,8 +192,8 @@ def parse_jail_names(output: str) -> list[str]:
 
 def parse_ban_counts(output: str) -> tuple[int, int]:
     """Return currently-banned and total-banned counts from jail status."""
-    current = re.search(r"Currently banned:\\s*(\\d+)", output, re.IGNORECASE)
-    total = re.search(r"Total banned:\\s*(\\d+)", output, re.IGNORECASE)
+    current = re.search(r"Currently banned:\s*(\d+)", output, re.IGNORECASE)
+    total = re.search(r"Total banned:\s*(\d+)", output, re.IGNORECASE)
     return (int(current.group(1)) if current else 0,
             int(total.group(1)) if total else 0)
 
@@ -223,7 +223,7 @@ def security() -> None:
     print(f"Fail2Ban Server     : {'CONNECTED' if connected else 'NOT CONNECTED'}")
 
     if not connected:
-        print("\\nSECURITY STATUS     : NEEDS ATTENTION")
+        print("\nSECURITY STATUS     : NEEDS ATTENTION")
         return
 
     overview = run(["fail2ban-client", "status"])
@@ -234,7 +234,7 @@ def security() -> None:
     active_bans = 0
     total_bans = 0
     actions: list[str] = []
-    print("\\nJAIL DETAILS")
+    print("\nJAIL DETAILS")
     print("--------------------------------")
     for name in jail_names:
         jail_status = run(["fail2ban-client", "status", name], check=False)
@@ -254,7 +254,7 @@ def security() -> None:
 
     nft = run(["nft", "list", "table", "inet", "f2b-table"], check=False)
     uses_nftables = any("nft" in action for action in actions)
-    print("\\nFIREWALL")
+    print("\nFIREWALL")
     print("--------------------------------")
     print(f"Currently Banned    : {active_bans}")
     print(f"Total Bans          : {total_bans}")
@@ -269,7 +269,7 @@ def security() -> None:
         or not jail_names
         or (uses_nftables and nft.returncode != 0 and active_bans > 0)
     )
-    print(f"\\nSECURITY STATUS     : {'NEEDS ATTENTION' if warning else 'OPERATIONAL'}")
+    print(f"\nSECURITY STATUS     : {'NEEDS ATTENTION' if warning else 'OPERATIONAL'}")
 
 
 def build_parser() -> argparse.ArgumentParser:
