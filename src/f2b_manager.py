@@ -181,6 +181,97 @@ def allowlist_list() -> None:
     print("\n".join(values))
 
 
+
+def parse_jail_names(output: str) -> list[str]:
+    """Extract jail names from fail2ban-client status output."""
+    match = re.search(r"Jail list:\\s*(.*)", output, re.IGNORECASE)
+    if not match:
+        return []
+    return [name.strip() for name in match.group(1).split(",") if name.strip()]
+
+
+def parse_ban_counts(output: str) -> tuple[int, int]:
+    """Return currently-banned and total-banned counts from jail status."""
+    current = re.search(r"Currently banned:\\s*(\\d+)", output, re.IGNORECASE)
+    total = re.search(r"Total banned:\\s*(\\d+)", output, re.IGNORECASE)
+    return (int(current.group(1)) if current else 0,
+            int(total.group(1)) if total else 0)
+
+
+def nftables_state(table_exists: bool, active_bans: int) -> str:
+    """Describe nftables lazy initialization without reporting a false failure."""
+    if table_exists:
+        return "READY"
+    if active_bans:
+        return "WARNING: table missing while bans are active"
+    return "ON-DEMAND (no active bans)"
+
+
+def security() -> None:
+    """Display a read-only overview of Fail2Ban and its nftables integration."""
+    require_root()
+    service = run(["systemctl", "is-active", "fail2ban"], check=False)
+    service_state = service.stdout.strip() or "unknown"
+    version = run(["fail2ban-client", "--version"], check=False)
+    ping = run(["fail2ban-client", "ping"], check=False)
+
+    print("FAIL2BAN SECURITY MANAGER")
+    print("--------------------------------")
+    print(f"Service             : {service_state.upper()}")
+    print(f"Version             : {version.stdout.strip() or 'unknown'}")
+    connected = ping.returncode == 0 and "pong" in ping.stdout.lower()
+    print(f"Fail2Ban Server     : {'CONNECTED' if connected else 'NOT CONNECTED'}")
+
+    if not connected:
+        print("\\nSECURITY STATUS     : NEEDS ATTENTION")
+        return
+
+    overview = run(["fail2ban-client", "status"])
+    jail_names = parse_jail_names(overview.stdout)
+    print(f"Active Jails        : {len(jail_names)}")
+    print(f"Jails               : {', '.join(jail_names) if jail_names else 'none'}")
+
+    active_bans = 0
+    total_bans = 0
+    actions: list[str] = []
+    print("\\nJAIL DETAILS")
+    print("--------------------------------")
+    for name in jail_names:
+        jail_status = run(["fail2ban-client", "status", name], check=False)
+        if jail_status.returncode != 0:
+            print(f"{name}: unable to read jail status")
+            continue
+        current, total = parse_ban_counts(jail_status.stdout)
+        active_bans += current
+        total_bans += total
+        action_result = run(
+            ["fail2ban-client", "get", name, "actions"], check=False
+        )
+        action = " ".join(action_result.stdout.split()) or "unknown"
+        actions.append(action.lower())
+        print(f"{name}: currently banned={current}, total banned={total}")
+        print(f"  Actions: {action}")
+
+    nft = run(["nft", "list", "table", "inet", "f2b-table"], check=False)
+    uses_nftables = any("nft" in action for action in actions)
+    print("\\nFIREWALL")
+    print("--------------------------------")
+    print(f"Currently Banned    : {active_bans}")
+    print(f"Total Bans          : {total_bans}")
+    if uses_nftables:
+        state = nftables_state(nft.returncode == 0, active_bans)
+        print(f"nftables Integration: {state}")
+    else:
+        print("nftables Integration: NOT CONFIRMED (no nftables jail action detected)")
+
+    warning = (
+        not service_state.lower() == "active"
+        or not jail_names
+        or (uses_nftables and nft.returncode != 0 and active_bans > 0)
+    )
+    print(f"\\nSECURITY STATUS     : {'NEEDS ATTENTION' if warning else 'OPERATIONAL'}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="f2b-manager",
@@ -188,6 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Show service and Fail2Ban health")
+    sub.add_parser("security", help="Read-only security overview")
     sub.add_parser("jails", help="List active jails")
 
     p_jail = sub.add_parser("jail", help="Show details for one jail")
@@ -215,6 +307,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "status":
             status()
+        elif args.command == "security":
+            security()
         elif args.command == "jails":
             jails()
         elif args.command == "jail":
