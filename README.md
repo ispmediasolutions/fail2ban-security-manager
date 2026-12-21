@@ -13,6 +13,7 @@
 ## Features (MVP)
 
 - Check Fail2Ban service and client availability.
+- Show a read-only security overview, with optional SSH settings, managed allowlist, and nftables rule inspection.
 - List active jails and inspect a jail.
 - List banned IPs for a jail.
 - Unban an IP from a selected jail.
@@ -56,6 +57,8 @@ The installer intentionally does not enable or modify the SSH jail. SSH ports, l
 
 ```text
 f2b-manager status
+f2b-manager security
+f2b-manager security --detail
 f2b-manager jails
 f2b-manager jail <name>
 f2b-manager bans list --jail <name>
